@@ -1,0 +1,25 @@
+@import url('https://fonts.googleapis.com/css2?family=Nunito+Sans:wght@400;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  * { box-sizing: border-box; }
+  body {
+    font-family: 'Nunito Sans', sans-serif;
+    background: #f0f2f5;
+    color: #0a1628;
+    font-size: 13px;
+  }
+}
+
+@layer utilities {
+  .font-mono  { font-family: 'JetBrains Mono', monospace; }
+  .sticky-col { position: sticky; z-index: 10; }
+
+  /* Тонкий скролбар */
+  .scrollbar-thin::-webkit-scrollbar       { width: 5px; height: 5px; }
+  .scrollbar-thin::-webkit-scrollbar-track { background: transparent; }
+  .scrollbar-thin::-webkit-scrollbar-thumb { background: #dde1e7; border-radius: 3px; }
+}

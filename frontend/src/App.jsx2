@@ -1,0 +1,175 @@
+import { useEffect, useState, useMemo } from "react";
+import {
+  useReactTable,
+  flexRender,
+  getCoreRowModel,
+} from "@tanstack/react-table";
+import { Card, CardContent } from "./components/ui/card";
+import { Button } from "./components/ui/button";
+import { Loader2, RefreshCcw } from "lucide-react";
+import clsx from "clsx";
+
+/* -------------------------------------------------------------------------- */
+/*                         CONSTANTS / CONFIGURATIONS                         */
+/* -------------------------------------------------------------------------- */
+// Якщо у .env є VITE_API_URL — бере його; інакше читає локальний мок JSON
+// Endpoint only; no local JSON fallback
+const API_URL = import.meta.env.VITE_API_URL || "/api/rows";
+
+const PINNED_COUNT = 10; // CODE … Очік. рівень вик,% (закріплюємо)
+const PINNED_W = 120; // ширина однієї pinned‑колонки, px
+const PINNED_TOTAL = PINNED_COUNT * PINNED_W;
+
+/* -------------------------------------------------------------------------- */
+export default function App() {
+  const [rows, setRows] = useState([]);
+  const [cols, setCols] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
+
+  const load = async () => {
+    try {
+      setLoading(true);
+      const r = await fetch(API_URL);
+      if (!r.ok) throw new Error(r.statusText);
+      const { columns, data } = await r.json();
+      setCols(columns);
+      setRows(data);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    load();
+  }, []);
+
+  /* -------------------------- TanStack column defs ------------------------- */
+  const columns = useMemo(
+    () =>
+      cols.map((col, idx) => {
+        const pinned = idx < PINNED_COUNT;
+        return {
+          id: col,
+          accessorFn: (row) => row[col],
+          header: () => col,
+          meta: {
+            pinned,
+            left: pinned ? idx * PINNED_W : undefined,
+          },
+          cell: ({ getValue }) => {
+            const v = getValue();
+            return v ?? "";
+          },
+        };
+      }),
+    [cols]
+  );
+
+  const table = useReactTable({
+    data: rows,
+    columns,
+    getCoreRowModel: getCoreRowModel(),
+  });
+
+  /* ------------------------------- Rendering ------------------------------- */
+  if (loading) {
+    return (
+      <div className="flex h-screen items-center justify-center gap-2 text-sm">
+        <Loader2 className="size-5 animate-spin" /> Завантаження…
+      </div>
+    );
+  }
+  if (error) {
+    return (
+      <div className="flex h-screen flex-col items-center justify-center gap-4 text-red-600">
+        <p>Помилка: {error}</p>
+        <Button onClick={load} className="gap-1">
+          <RefreshCcw className="size-4" /> Спробувати знову
+        </Button>
+      </div>
+    );
+  }
+
+  return (
+    <Card className="m-6 shadow-sm">
+      {/* ------------------------- top bar ------------------------- */}
+      <div className="flex items-center justify-between border-b px-4 py-2">
+        <div className="flex items-center gap-2 text-base font-semibold">
+          <img src="logo.svg" alt="logo" className="size-13" /> Виконання індикативів по надходженнях до ДБ у поточному місяці
+        </div>
+        <Button onClick={load} disabled={loading} className="gap-1">
+          <RefreshCcw className="size-4" /> Оновити
+        </Button>
+      </div>
+
+      {/* ------------------------- table wrapper ------------------------- */}
+      <CardContent className="p-0">
+        <div className="relative overflow-x-auto">
+          <table className="min-w-fit border-collapse text-sm">
+            <thead className="sticky top-0 z-30">
+              {table.getHeaderGroups().map((hg) => (
+                <tr key={hg.id}>
+                  {hg.headers.map((h) => {
+                    const m = h.column.columnDef.meta;
+                    return (
+                      <th
+                        key={h.id}
+                        className={clsx(
+                          "border bg-gray-50 px-2 py-1 text-left text-[11px] font-semibold leading-tight whitespace-normal break-words",
+                          m?.pinned && "sticky bg-white shadow-sm",
+                        )}
+                        style={
+                          m?.pinned
+                            ? { left: m.left, minWidth: PINNED_W }
+                            : { minWidth: 90 }
+                        }
+                      >
+                        {flexRender(
+                          h.column.columnDef.header,
+                          h.getContext()
+                        )}
+                      </th>
+                    );
+                  })}
+                </tr>
+              ))}
+            </thead>
+            <tbody>
+              {table.getRowModel().rows.map((row) => (
+                <tr key={row.id} className="even:bg-gray-50">
+                  {row.getVisibleCells().map((cell) => {
+                    const m = cell.column.columnDef.meta;
+                    const isTotal = row.original.CODE === "Σ (усього)";
+                    return (
+                      <td
+                        key={cell.id}
+                        className={clsx(
+                          "border px-2 py-1 text-right whitespace-nowrap font-mono",
+                          m?.pinned && "sticky bg-white shadow-sm",
+                          isTotal && "font-bold bg-gray-100",
+                        )}
+                        style={
+                          m?.pinned
+                            ? { left: m.left, minWidth: PINNED_W }
+                            : { minWidth: 90 }
+                        }
+                      >
+                        {flexRender(
+                          cell.column.columnDef.cell,
+                          cell.getContext()
+                        )}
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
