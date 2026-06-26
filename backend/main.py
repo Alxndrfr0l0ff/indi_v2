@@ -29,10 +29,27 @@ from dotenv import load_dotenv
 load_dotenv()
 
 # ── Логування ─────────────────────────────────────────────────────────────────
+# UnicodeEncodeError траплявся коли Oracle-помилка (наприклад після розриву
+# з'єднання) містила "сирі" байти, які не влізають у cp1251 консолі Windows —
+# і логування саме на цьому падало (Logging error), ламаючи обробку запиту.
+# FileHandler з explicit encoding="utf-8" падати не може за визначенням —
+# UTF-8 кодує будь-який Unicode codepoint. Для консолі (stderr) додатково
+# reconfigure(errors="replace") — нестандартні байти заміняться на "?",
+# замість краху.
+import sys
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(name)s — %(message)s",
-    handlers=[logging.FileHandler("api.log"), logging.StreamHandler()],
+    handlers=[
+        logging.FileHandler("api.log", encoding="utf-8"),
+        logging.StreamHandler(),
+    ],
 )
 log = logging.getLogger("indicators")
 
@@ -661,9 +678,20 @@ def _merge_exp_month():
     sql_merge = """
         MERGE INTO d55.exp_month e
         USING (
+            -- ROW_NUMBER() дедуплікує по kod: якщо pod_ker_full має кілька рядків
+            -- з однаковим kod (дублі/фан-аут), MERGE падав з ORA-30926
+            -- ("unable to get a stable set of rows") — Oracle вимагає щонайбільше
+            -- один рядок джерела на рядок цілі. Беремо детерміновано перший —
+            -- якщо дублі справді мають РІЗНІ значення (не просто повтори),
+            -- варто розібратись чому в pod_ker_full дублікати по kod.
             SELECT kod, f_borg_pnp, f_borg_vat, s_ball_ea
-            FROM pod_ker_full
-            WHERE kod <> 100002454
+            FROM (
+                SELECT kod, f_borg_pnp, f_borg_vat, s_ball_ea,
+                       ROW_NUMBER() OVER (PARTITION BY kod ORDER BY kod) AS rn
+                FROM pod_ker_full
+                WHERE kod <> 100002454
+            )
+            WHERE rn = 1
         ) p ON (e.tin = p.kod)
         WHEN MATCHED THEN UPDATE SET
             e.exp_pp  = GREATEST(NVL(e.f_pp,  0), NVL(p.f_borg_pnp / 1000, 0)),
@@ -728,6 +756,19 @@ def _merge_exp_month():
     conn = engine.raw_connection()
     try:
         cur = conn.cursor()
+        cur.execute("""
+            SELECT kod, COUNT(*) cnt FROM pod_ker_full
+            WHERE kod <> 100002454
+            GROUP BY kod HAVING COUNT(*) > 1
+        """)
+        dups = cur.fetchall()
+        if dups:
+            log.warning(
+                "exp_month: pod_ker_full має %d дубльованих kod (приклади: %s) — "
+                "MERGE бере перший рядок детерміновано, але варто перевірити "
+                "джерело, чому там дублікати.",
+                len(dups), dups[:5],
+            )
         cur.execute(sql_merge)
         for s in sql_recalc:
             cur.execute(s)
